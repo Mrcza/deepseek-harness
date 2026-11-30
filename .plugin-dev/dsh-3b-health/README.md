@@ -80,11 +80,12 @@ node scripts/focus-report-image.mjs --send   # 投递到企业微信群机器人
 
 ### 定时方式（launchd，不经过 DSH 定时任务）
 
-侧栏右上角的「每日 10:00 图片推送」开关调用 `POST /api/3b-health/push`：
+侧栏顶部的「每日图片推送」由一个时间选择器加一个开关组成，两者都调用 `POST /api/3b-health/push`（请求体 `{enabled, hour, minute}`，只传时间时保留当前开关状态）：
 
-- **开启**：写入 `~/Library/LaunchAgents/local.3b-health.push.plist`，把服务 `bootstrap` 到当前用户的 GUI 域；每天 10:00 由 launchd 直接运行 `node scripts/focus-report-image.mjs --send`。
-- **关闭**：`launchctl bootout` 并 `launchctl disable`，不再触发。
-- 状态保存在 `runtime/health-push.json`，切换写入 `enable_health_push` / `disable_health_push` 留痕；运行日志在 `runtime/push.log`。
+- **时间**：时间选择器可直接挑任意 `HH:MM`（默认 10:00），停止输入 0.6 秒后保存；开关打开时改时间会重写 plist 并重新 `bootstrap`，下一次触发即按新时间执行，不需要先关再开。
+- **开启**：写入 `~/Library/LaunchAgents/local.3b-health.push.plist`，把服务 `bootstrap` 到当前用户的 GUI 域；每天在所选时间由 launchd 直接运行 `node scripts/focus-report-image.mjs --send`。
+- **关闭**：`launchctl bootout` 并 `launchctl disable`，不再触发；时间仍保留，下次开启沿用。
+- 状态保存在 `runtime/health-push.json`（`enabled` / `hour` / `minute`），切换写入 `enable_health_push` / `disable_health_push`，只改时间写入 `update_health_push_time` 留痕；运行日志在 `runtime/push.log`。
 
 这条链路不经过 DSH 定时任务、不消耗模型 token，DSH 未运行时也能按时发送（只需 Mac 开机联网）。plist 里记录的是当前 Node 的绝对路径；切换 Node 版本后重新开关一次即可重写。
 
