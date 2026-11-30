@@ -73,8 +73,11 @@ node scripts/focus-report-image.mjs --send   # 投递到企业微信群机器人
 
 - **Telegram（默认）**：`runtime/dsh-delivery.json` 写 `{"channel":"telegram","botId":"telegram_...","targetId":"tgt_..."}`；脚本在发送时从 `~/.dsh/integrations/dsh-telegram` 解析 bot token 与目标 chatId，不把凭据写入插件。`mode: "document"` 用 `report-template.html`（1440×3586，保留原分辨率）；`mode: "photo"` 用 `report-template-photo.html`（1440×2512，长边在 Telegram 2560 上限内，不会被压到 1028 宽，正文更大更紧凑）。
 - **企业微信群机器人**：`runtime/wecom-webhook.json` 写 `{"url":"https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."}`；图片上限 2MB，`--with-text` 追加一行摘要。
+- **飞书（并行附加通道）**：`runtime/dsh-feishu-delivery.json` 写 `{"enabled":true,"chatId":"ou_..."}`（`chatId` 可用用户 open_id `ou_` 或群 `oc_`；`"as":"user"` 改用个人身份，默认 bot）。凭据由 lark-cli 自己的配置与钥匙串管理，插件不落任何 token。配置存在时，Telegram / 企业微信发送成功后**再发一次飞书**；附加通道失败只打印告警，不影响主通道。
 
 当日数据未更新（`health-summary.json` 的 `latest_source_date` 与上海当天日期不一致）时，脚本不会发送旧数据图片，只通过同一通道发一句「请及时更新当日数据（当前数据截至 …）」的文字提醒；`--force` 可强制生成并发送。
+
+单独补发到飞书：`node scripts/focus-report-image.mjs --send --channel=feishu`（此时飞书是主通道，失败即报错退出）。
 
 默认保留最近 30 张（`--keep=30`），当前样张约 300KB。
 
