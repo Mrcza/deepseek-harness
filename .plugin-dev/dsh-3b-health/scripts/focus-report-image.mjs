@@ -27,6 +27,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadFocusModel, readJsonFile, resolveRuntimeDir } from './lib/focus-model.mjs'
+import { readFeishuConfig, sendFeishuMessage } from './feishu-delivery.mjs'
 
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
@@ -281,6 +282,45 @@ const targetId = option('target') || process.env.DSH_IM_TARGET_ID || (delivery &
 const modeOption = option('mode') || process.env.DSH_DELIVERY_MODE || (delivery && delivery.mode) || 'document'
 const mode = modeOption === 'photo' ? 'photo' : 'document'
 const caption = option('caption') || ('3B健康 · ' + today + ' · 综合评分 ' + (model.score === null ? '—' : model.score) + ' 分')
+
+/* 飞书是与主通道并行的附加投递：配置存在就发，主通道照旧。 */
+let feishuTarget = null
+try {
+  feishuTarget = readFeishuConfig(runtimeDir)
+} catch (error) {
+  fail(error.message)
+}
+const isFeishu = channel === 'feishu'
+if (isFeishu && !feishuTarget) {
+  fail('未配置飞书投递：写入 ' + join(runtimeDir, 'dsh-feishu-delivery.json') + '（{"enabled":true,"chatId":"ou_..."}），或设置 DSH_FEISHU_CHAT_ID。')
+}
+
+/**
+ * 发送一条飞书消息；未配置时直接跳过。
+ * @param {{ text?: string, imagePath?: string }} payload 图片或文字
+ * @returns {boolean} 是否真的发送了
+ */
+function sendFeishu(payload) {
+  if (!feishuTarget) return false
+  sendFeishuMessage(feishuTarget, payload, { dshRoot: resolve(pluginRoot, '..', '..') })
+  return true
+}
+
+/**
+ * 附加通道失败不拖垮主通道：记录原因后继续。
+ * @param {string} label 通道名
+ * @param {() => void} run 发送动作
+ * @returns {boolean} 是否成功
+ */
+function sendOptional(label, run) {
+  try {
+    run()
+    return true
+  } catch (error) {
+    console.error('[focus-report-image] ' + label + ' 发送失败（主通道不受影响）：' + error.message)
+    return false
+  }
+}
 const TIER_COLORS = ['#2e6b4f', '#4f7d5c', '#9b7a2e', '#b0662e', '#a33a2f']
 const TIER_LABELS = ['优秀', '良好', '一般', '待改善', '需改善']
 const RADAR_CENTER = { x: 170, y: 142 }
@@ -377,7 +417,8 @@ function radarNotes(radar) {
 
 const templateName = mode === 'photo' ? 'report-template-photo.html' : 'report-template.html'
 const template = readFileSync(join(pluginRoot, 'scripts', templateName), 'utf8')
-const isTelegram = channel === 'telegram' || String(botId).indexOf('telegram_') === 0
+/* --channel=feishu 是显式指定，不能被配置里的 telegram botId 抢走主通道。 */
+const isTelegram = channel !== 'feishu' && (channel === 'telegram' || String(botId).indexOf('telegram_') === 0)
 const dataDate = loaded.health && typeof loaded.health.latest_source_date === 'string' ? loaded.health.latest_source_date : ''
 const stale = dataDate !== today
 
@@ -394,14 +435,18 @@ if (stale && !flag('force')) {
       const route = resolveTelegramRoute()
       await sendTelegramText(route.token, route.chatId, reminderText)
       console.log('[focus-report-image] 今日数据未更新（数据截至 ' + (dataDate || '未知') + '），已发送到 Telegram（文字提醒）')
+    } else if (isFeishu) {
+      sendFeishu({ text: reminderText })
+      console.log('[focus-report-image] 今日数据未更新（数据截至 ' + (dataDate || '未知') + '），已发送到飞书（文字提醒）')
     } else {
       const webhookUrl = resolveWebhook()
       if (!webhookUrl) {
-        fail('未配置投递通道：写入 ' + deliveryConfigPath + '（Telegram）或 ' + webhookConfigPath + '（企业微信群机器人）。')
+        fail('未配置投递通道：写入 ' + deliveryConfigPath + '（Telegram）、' + webhookConfigPath + '（企业微信群机器人）或 dsh-feishu-delivery.json（飞书）。')
       }
       await postWebhook(webhookUrl, { msgtype: 'text', text: { content: reminderText } })
       console.log('[focus-report-image] 今日数据未更新（数据截至 ' + (dataDate || '未知') + '），已发送到企业微信群机器人（文字提醒）')
     }
+    if (!isTelegram && !isFeishu) sendOptional('飞书', () => sendFeishu({ text: reminderText }))
   } catch (error) {
     fail(error.message)
   }
@@ -602,6 +647,17 @@ if (isTelegram) {
   }
   stage('send finished')
   console.log('[focus-report-image] 已发送到 Telegram（' + mode + '，' + sizeKb + ' KB）')
+  sendOptional('飞书', () => sendFeishu({ imagePath: outPath }))
+  process.exit(0)
+}
+
+if (isFeishu) {
+  try {
+    sendFeishu({ imagePath: outPath })
+  } catch (error) {
+    fail(error.message)
+  }
+  console.log('[focus-report-image] 已发送到飞书（' + sizeKb + ' KB）')
   process.exit(0)
 }
 
@@ -623,3 +679,4 @@ try {
   fail(error.message)
 }
 console.log('[focus-report-image] 已发送到企业微信群机器人（' + sizeKb + ' KB）')
+sendOptional('飞书', () => sendFeishu({ imagePath: outPath }))
