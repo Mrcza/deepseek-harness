@@ -1644,6 +1644,43 @@ window.__ModuleLoader__.load({
           color: var(--3b-ink-3);
           letter-spacing: 0.02em;
         }
+        .dsh-3b-push-time {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          min-width: 0;
+        }
+        .dsh-3b-push-clock {
+          box-sizing: border-box;
+          height: 20px;
+          padding: 0 2px;
+          border: 0;
+          border-bottom: 1px solid var(--3b-rule-strong);
+          border-radius: 0;
+          background: transparent;
+          color: var(--3b-ink);
+          font-family: var(--3b-mono);
+          font-size: 10.5px;
+          line-height: 16px;
+          letter-spacing: 0.04em;
+          cursor: pointer;
+        }
+        .dsh-3b-push-clock:hover:not(:disabled) {
+          border-bottom-color: var(--3b-ink);
+        }
+        .dsh-3b-push-clock:focus-visible {
+          outline: 1px solid var(--3b-ink);
+          outline-offset: 1px;
+        }
+        .dsh-3b-push-clock:disabled {
+          opacity: 0.6;
+          cursor: default;
+        }
+        .dsh-3b-push-clock::-webkit-calendar-picker-indicator {
+          opacity: 0.55;
+          cursor: pointer;
+          filter: var(--3b-clock-icon-filter, none);
+        }
         .dsh-3b-push-toggle {
           display: inline-flex;
           align-items: center;
@@ -5695,8 +5732,14 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function FocusSidebar({ model, onSaveProfile, savingProfile, profileError, push, onTogglePush, pushBusy, onChangeRule, ruleBusy, compareDays, onChangeCompareDays, compareBusy }) {
+    function FocusSidebar({ model, onSaveProfile, savingProfile, profileError, push, onTogglePush, onPickPushTime, pushBusy, onChangeRule, ruleBusy, compareDays, onChangeCompareDays, compareBusy }) {
       const pushState = push || { enabled: false, hour: 10, minute: 0 }
+      const pushTime = String(pushState.hour).padStart(2, '0') + ':' + String(pushState.minute).padStart(2, '0')
+      /** Half-typed clock values stay local so a rejected keystroke cannot snap back. */
+      const [draftTime, setDraftTime] = useState(null)
+      useEffect(() => {
+        setDraftTime(null)
+      }, [pushState.hour, pushState.minute])
       if (!model || !model.available) {
         return h(
           'aside',
@@ -5710,7 +5753,25 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'dsh-3b-push-bar' },
-          h('span', { className: 'dsh-3b-push-title' }, '每日 ' + String(pushState.hour).padStart(2, '0') + ':' + String(pushState.minute).padStart(2, '0') + ' 图片推送'),
+          h(
+            'label',
+            {
+              className: 'dsh-3b-push-time',
+              title: '选择每天发送图片的时间；开启后改动时间会立即重排 launchd 定时',
+            },
+            h('span', { className: 'dsh-3b-push-title' }, '每日图片推送'),
+            h('input', {
+              className: 'dsh-3b-push-clock',
+              type: 'time',
+              step: 60,
+              value: draftTime === null ? pushTime : draftTime,
+              'aria-label': '每日图片推送时间',
+              onChange: (event) => {
+                setDraftTime(event.target.value)
+                onPickPushTime(event.target.value)
+              },
+            }),
+          ),
           h(
             'button',
             {
@@ -5721,7 +5782,7 @@ window.__ModuleLoader__.load({
               title: '由 macOS launchd 定时运行脚本，不经过 DSH 定时任务，也不消耗 token',
               onClick: onTogglePush,
             },
-            pushBusy ? '切换中…' : (pushState.enabled ? '已开启' : '已关闭'),
+            pushBusy ? '保存中…' : (pushState.enabled ? '已开启' : '已关闭'),
           ),
         ),
         h(ProfileBar, {
@@ -5777,11 +5838,17 @@ window.__ModuleLoader__.load({
       const [savingProfile, setSavingProfile] = useState(false)
       const [profileError, setProfileError] = useState('')
       const [pushBusy, setPushBusy] = useState(false)
+      const pushTimeTimer = useRef(null)
+      const pushSeq = useRef(0)
       const [compareBusy, setCompareBusy] = useState(false)
       const [ruleBusy, setRuleBusy] = useState(false)
 
       useEffect(() => {
         injectStyles()
+      }, [])
+
+      useEffect(() => () => {
+        if (pushTimeTimer.current) clearTimeout(pushTimeTimer.current)
       }, [])
 
       const loadDashboard = useCallback(async (background = false) => {
@@ -5945,25 +6012,67 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const togglePush = async () => {
-        const next = !pushState.enabled
+      /**
+       * Persist one push change. Requests are numbered so a slow earlier response
+       * cannot overwrite the newer time or toggle state the user just set.
+       */
+      const savePush = async (payload, successText) => {
+        const seq = ++pushSeq.current
         setPushBusy(true)
         setErr('')
         try {
           const saved = await apiFetch('/api/3b-health/push', {
             method: 'POST',
-            body: JSON.stringify({ enabled: next }),
+            body: JSON.stringify(payload),
           })
+          if (seq !== pushSeq.current) return true
           setDash(prev => (prev ? { ...prev, push: saved } : prev))
           if (dashboardCache) {
             dashboardCache = { data: { ...dashboardCache.data, push: saved }, at: Date.now() }
           }
-          setToastMsg(next ? '已开启每日图片推送（launchd 定时，不消耗 token）' : '已关闭每日图片推送')
+          setToastMsg(successText)
+          return true
         } catch (e) {
-          setErr(e.message || '切换图片推送失败')
+          if (seq === pushSeq.current) setErr(e.message || '保存图片推送设置失败')
+          return false
         } finally {
-          setPushBusy(false)
+          if (seq === pushSeq.current) setPushBusy(false)
         }
+      }
+
+      const togglePush = async () => {
+        const next = !pushState.enabled
+        await savePush(
+          { enabled: next },
+          next ? '已开启每日图片推送（launchd 定时，不消耗 token）' : '已关闭每日图片推送',
+        )
+      }
+
+      /**
+       * Time input fires per keystroke; wait for a settled HH:MM before touching launchd.
+       * Only the time is sent, so the request never races a concurrent toggle. A rejected
+       * save restores the stored time, so the field never shows a time that is not scheduled.
+       */
+      const pickPushTime = (value) => {
+        const match = /^(\d{1,2}):(\d{2})$/.exec(String(value || '').trim())
+        if (!match) return
+        const hour = Number(match[1])
+        const minute = Number(match[2])
+        if (!(hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59)) return
+        if (hour === pushState.hour && minute === pushState.minute) return
+        const storedHour = pushState.hour
+        const storedMinute = pushState.minute
+        setDash(prev => (prev ? { ...prev, push: { ...prev.push, hour, minute } } : prev))
+        if (pushTimeTimer.current) clearTimeout(pushTimeTimer.current)
+        pushTimeTimer.current = setTimeout(async () => {
+          pushTimeTimer.current = null
+          const time = String(hour).padStart(2, '0') + ':' + String(minute).padStart(2, '0')
+          const ok = await savePush({ hour, minute }, '每日图片推送时间已改为 ' + time)
+          if (ok) return
+          setDash(prev => (prev ? { ...prev, push: { ...prev.push, hour: storedHour, minute: storedMinute } } : prev))
+          setDraftTime(null)
+          setToastMsg('时间未保存：' + time + ' 没有生效，仍是 ' + String(storedHour).padStart(2, '0') + ':' + String(storedMinute).padStart(2, '0'))
+        }, 600)
       }
 
       const handleSelectMetric = (slotIdx, metricId) => {
@@ -6553,6 +6662,7 @@ window.__ModuleLoader__.load({
                       profileError,
                       push: pushState,
                       onTogglePush: togglePush,
+                      onPickPushTime: pickPushTime,
                       pushBusy,
                       onChangeRule: saveFocusRule,
                       ruleBusy,

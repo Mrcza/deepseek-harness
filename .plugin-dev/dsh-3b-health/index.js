@@ -1102,6 +1102,24 @@ function buildDiagnostics(store, paths, healthData, folderSync) {
 }
 
 /**
+ * Normalize a requested daily send time. The sidebar sends whole hours and minutes;
+ * anything missing or out of range falls back to the default 10:00.
+ * @param {unknown} hour requested hour 0-23
+ * @param {unknown} minute requested minute 0-59
+ * @returns {{ hour: number, minute: number }} valid daily send time
+ */
+function normalizePushTime(hour, minute) {
+  const safeHour = Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : PUSH_HOUR
+  const safeMinute = Number.isInteger(minute) && minute >= 0 && minute <= 59 ? minute : PUSH_MINUTE
+  return { hour: safeHour, minute: safeMinute }
+}
+
+/** @param {{ hour: number, minute: number }} time daily send time @returns {string} HH:MM */
+function pushTimeText(time) {
+  return String(time.hour).padStart(2, '0') + ':' + String(time.minute).padStart(2, '0')
+}
+
+/**
  * Resolve the launchd plist, state file and log paths for the daily push.
  * @param {object} paths resolved plugin paths
  * @returns {{ runtimeDir: string | null, stateJson: string | null, plistPath: string, logPath: string | null }}
@@ -1137,10 +1155,11 @@ function readPushState(paths) {
   if (target.stateJson && existsSync(target.stateJson)) {
     try {
       const data = JSON.parse(readFileSync(target.stateJson, 'utf8'))
+      const time = normalizePushTime(data.hour, data.minute)
       return {
         enabled: data.enabled === true,
-        hour: Number.isInteger(data.hour) ? data.hour : PUSH_HOUR,
-        minute: Number.isInteger(data.minute) ? data.minute : PUSH_MINUTE,
+        hour: time.hour,
+        minute: time.minute,
         label: PUSH_LABEL,
         updated_at: data.updated_at || null,
         source_label: PLUGIN_LABEL,
@@ -1165,14 +1184,15 @@ function xmlEscape(value) {
 }
 
 /**
- * Render the LaunchAgent that runs the image report every day at PUSH_HOUR:PUSH_MINUTE.
+ * Render the LaunchAgent that runs the image report every day at the chosen time.
  * @param {string} nodePath absolute node binary
  * @param {string} scriptPath absolute report script
  * @param {string} workingDirectory plugin root
  * @param {string} logPath stdout/stderr log file
+ * @param {{ hour: number, minute: number }} time daily send time
  * @returns {string} plist XML
  */
-function pushPlistText(nodePath, scriptPath, workingDirectory, logPath) {
+function pushPlistText(nodePath, scriptPath, workingDirectory, logPath, time) {
   const argLines = [nodePath, scriptPath, '--send']
     .map((arg) => '\t\t<string>' + xmlEscape(arg) + '</string>')
     .join('\n')
@@ -1182,7 +1202,7 @@ function pushPlistText(nodePath, scriptPath, workingDirectory, logPath) {
     + '\t<key>Label</key>\n\t<string>' + xmlEscape(PUSH_LABEL) + '</string>\n'
     + '\t<key>ProgramArguments</key>\n\t<array>\n' + argLines + '\n\t</array>\n'
     + '\t<key>WorkingDirectory</key>\n\t<string>' + xmlEscape(workingDirectory) + '</string>\n'
-    + '\t<key>StartCalendarInterval</key>\n\t<dict>\n\t\t<key>Hour</key>\n\t\t<integer>' + PUSH_HOUR + '</integer>\n\t\t<key>Minute</key>\n\t\t<integer>' + PUSH_MINUTE + '</integer>\n\t</dict>\n'
+    + '\t<key>StartCalendarInterval</key>\n\t<dict>\n\t\t<key>Hour</key>\n\t\t<integer>' + time.hour + '</integer>\n\t\t<key>Minute</key>\n\t\t<integer>' + time.minute + '</integer>\n\t</dict>\n'
     + '\t<key>StandardOutPath</key>\n\t<string>' + xmlEscape(logPath) + '</string>\n'
     + '\t<key>StandardErrorPath</key>\n\t<string>' + xmlEscape(logPath) + '</string>\n'
     + '\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>TZ</key>\n\t\t<string>Asia/Shanghai</string>\n\t</dict>\n'
@@ -1219,19 +1239,27 @@ function isPushLoaded() {
 /**
  * Write the LaunchAgent and enable or disable it in the current user's GUI domain.
  * The state file is only updated after launchctl succeeds, so the toggle reflects reality.
+ * Changing the time while the push is on rewrites the plist and reloads the agent, so the
+ * next run follows the new time without toggling the switch twice.
  * @param {boolean} enabled desired state
+ * @param {{ hour?: unknown, minute?: unknown }} [time] requested daily send time; omitted keeps the current one
  * @returns {{ enabled: boolean, hour: number, minute: number, label: string, updated_at: string, source_label: string, plist: string, script: string, loaded: boolean }}
  */
-function setPushEnabled(enabled) {
+function setPushEnabled(enabled, time = {}) {
   const store = resolveStore()
   if (!store.usable) throw storeError(store.reason)
   const paths = resolvePaths(store)
   const target = pushPaths(paths)
   if (!target.runtimeDir || !target.stateJson || !target.logPath) throw storeError('推送运行时目录不可用')
   if (!existsSync(PUSH_SCRIPT_PATH)) throw new Error('推送脚本不存在：' + PUSH_SCRIPT_PATH)
+  const previous = readPushState(paths)
+  const schedule = normalizePushTime(
+    time.hour === undefined ? previous.hour : time.hour,
+    time.minute === undefined ? previous.minute : time.minute,
+  )
   mkdirSync(target.runtimeDir, { recursive: true, mode: 0o700 })
   mkdirSync(dirname(target.plistPath), { recursive: true })
-  writeFileSync(target.plistPath, pushPlistText(process.execPath, PUSH_SCRIPT_PATH, PLUGIN_ROOT, target.logPath), 'utf8')
+  writeFileSync(target.plistPath, pushPlistText(process.execPath, PUSH_SCRIPT_PATH, PLUGIN_ROOT, target.logPath, schedule), 'utf8')
   try {
     chmodSync(target.plistPath, 0o644)
   } catch (_e) {
@@ -1239,8 +1267,8 @@ function setPushEnabled(enabled) {
   }
   const domain = pushDomain()
   const service = domain + '/' + PUSH_LABEL
-  launchctl(['bootout', service])
   if (enabled) {
+    if (isPushLoaded()) launchctl(['bootout', service])
     launchctl(['enable', service])
     const boot = launchctl(['bootstrap', domain, target.plistPath])
     if (!boot.ok) {
@@ -1248,13 +1276,14 @@ function setPushEnabled(enabled) {
       error.status = 500
       throw error
     }
-  } else {
+  } else if (isPushLoaded()) {
+    launchctl(['bootout', service])
     launchctl(['disable', service])
   }
   const state = {
     enabled: Boolean(enabled),
-    hour: PUSH_HOUR,
-    minute: PUSH_MINUTE,
+    hour: schedule.hour,
+    minute: schedule.minute,
     label: PUSH_LABEL,
     updated_at: nowShanghaiIso(),
     source_label: PLUGIN_LABEL,
@@ -1265,9 +1294,18 @@ function setPushEnabled(enabled) {
   } catch (_e) {
     // 状态文件权限收紧失败不影响切换
   }
+  const timeChanged = previous.hour !== schedule.hour || previous.minute !== schedule.minute
+  const action = enabled !== previous.enabled
+    ? (enabled ? 'enable_health_push' : 'disable_health_push')
+    : 'update_health_push_time'
+  const verb = action === 'enable_health_push'
+    ? '开启每日图片推送'
+    : action === 'disable_health_push'
+      ? '关闭每日图片推送'
+      : (timeChanged ? '调整每日图片推送时间' : '重写每日图片推送配置')
   recordTrace(
-    enabled ? 'enable_health_push' : 'disable_health_push',
-    (enabled ? '开启' : '关闭') + '每日图片推送（launchd ' + PUSH_LABEL + '，每天 ' + PUSH_HOUR + ':' + String(PUSH_MINUTE).padStart(2, '0') + '）',
+    action,
+    verb + '（launchd ' + PUSH_LABEL + '，每天 ' + pushTimeText(schedule) + '）',
     PUSH_STATE_FILENAME,
     { ...state, plist: target.plistPath, script: PUSH_SCRIPT_PATH },
     paths,
@@ -1743,12 +1781,28 @@ async function handleFetchRequest(request) {
 
     if (method === 'POST' && subPath === 'push') {
       const body = await request.json()
-      if (!body || typeof body.enabled !== 'boolean') {
+      if (body && body.enabled !== undefined && typeof body.enabled !== 'boolean') {
         const error = new Error('enabled 必须是布尔值')
         error.status = 400
         throw error
       }
-      return Response.json(setPushEnabled(body.enabled), { headers: { 'Cache-Control': 'no-store' } })
+      if (body && body.hour !== undefined && !(Number.isInteger(body.hour) && body.hour >= 0 && body.hour <= 23)) {
+        const error = new Error('hour 必须是 0–23 的整数')
+        error.status = 400
+        throw error
+      }
+      if (body && body.minute !== undefined && !(Number.isInteger(body.minute) && body.minute >= 0 && body.minute <= 59)) {
+        const error = new Error('minute 必须是 0–59 的整数')
+        error.status = 400
+        throw error
+      }
+      // Only the time was sent: keep the current on/off state.
+      const current = readPushState(resolvePaths())
+      const enabled = body && typeof body.enabled === 'boolean' ? body.enabled : current.enabled
+      return Response.json(
+        setPushEnabled(enabled, { hour: body?.hour, minute: body?.minute }),
+        { headers: { 'Cache-Control': 'no-store' } },
+      )
     }
 
     if (method === 'GET' && subPath === 'checkins') {
