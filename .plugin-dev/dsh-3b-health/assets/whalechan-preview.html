@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Whale-chan 5 态合体动效实测 · @local/dsh-3b-health</title>
+  <style>
+    :root {
+      --bg: #f1efea;
+      --surface: #f8f6f2;
+      --surface-2: #ebe7df;
+      --ink: #1e2328;
+      --muted: #66645e;
+      --border: rgba(30, 35, 40, 0.11);
+      --accent: #3d6b8a;
+      --accent-soft: rgba(61, 107, 138, 0.12);
+      --gold: #c9963b;
+      --coral: #d4654a;
+      --track: rgba(30, 35, 40, 0.09);
+    }
+    html[data-theme="dark"] {
+      --bg: #0e0d0c;
+      --surface: #171614;
+      --surface-2: #211f1c;
+      --ink: #ece9e2;
+      --muted: #9b968c;
+      --border: rgba(236, 233, 226, 0.11);
+      --accent: #7ab0d6;
+      --accent-soft: rgba(122, 176, 214, 0.14);
+      --gold: #e0b45c;
+      --coral: #e57c63;
+      --track: rgba(236, 233, 226, 0.12);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Serif SC", "Helvetica Neue", sans-serif;
+      line-height: 1.6;
+      transition: background 0.25s ease, color 0.25s ease;
+    }
+
+    .wrap {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 36px 24px 64px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 28px;
+    }
+    header h1 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+    header p {
+      margin: 4px 0 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    button.btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      cursor: pointer;
+      transition: background 0.2s, border-color 0.2s;
+    }
+    button.btn:hover { background: var(--surface-2); }
+    button.btn.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 500;
+    }
+
+    .states-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 18px;
+    }
+    /* 左侧为「本周目标」页签 160x160 主横幅，右侧为真实 368px 看板侧栏 80x80 摘要卡 */
+    .state-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 368px;
+      gap: 20px;
+      align-items: stretch;
+    }
+    @media (max-width: 920px) {
+      .state-row { grid-template-columns: 1fr; }
+    }
+
+    .banner-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px 22px;
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      position: relative;
+      overflow: hidden;
+      transition: background 0.25s ease, border-color 0.25s ease;
+    }
+    .banner-visual {
+      position: relative;
+      width: 160px;
+      height: 160px;
+      flex: 0 0 160px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .img-160 {
+      width: 160px;
+      height: 160px;
+      object-fit: contain;
+      display: block;
+      user-select: none;
+    }
+    .img-80 {
+      width: 80px;
+      height: 80px;
+      flex: 0 0 80px;
+      object-fit: contain;
+      display: block;
+      user-select: none;
+    }
+
+    .banner-text { flex: 1; min-width: 0; }
+    .state-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 2px 8px;
+      border-radius: 6px;
+      display: inline-block;
+      margin-bottom: 8px;
+    }
+    .banner-title {
+      margin: 0 0 6px;
+      font-size: 17px;
+      font-weight: 600;
+    }
+    .banner-quote {
+      margin: 0;
+      font-size: 14px;
+      color: var(--ink);
+      opacity: 0.92;
+    }
+    .banner-sub {
+      margin: 8px 0 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* 真实 368px 右侧栏摘要卡（80x80 鲸鱼娘 + 进度条 + 短句） */
+    .sidebar-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      transition: background 0.25s ease, border-color 0.25s ease;
+    }
+    .sidebar-info { flex: 1; min-width: 0; }
+    .sidebar-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .s-label { font-size: 12px; color: var(--muted); }
+    .s-badge {
+      font-size: 11px;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-weight: 500;
+    }
+    .s-val { font-size: 15px; font-weight: 600; margin-top: 3px; }
+    .s-bar {
+      height: 5px;
+      border-radius: 999px;
+      background: var(--track);
+      margin: 8px 0 6px;
+      overflow: hidden;
+    }
+    .s-bar > i {
+      display: block;
+      height: 100%;
+      border-radius: 999px;
+      background: var(--accent);
+    }
+    .s-hint {
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* ===== 合体版柔和 CSS 微动效（与 2 帧动作 WebP 互补） ===== */
+    .anim-pending {
+      animation: wc-pending 3.6s ease-in-out infinite;
+      transform-origin: center bottom;
+    }
+    @keyframes wc-pending {
+      0%, 100% { transform: translateY(0) rotate(0deg); }
+      50% { transform: translateY(-3px) rotate(-0.9deg); }
+    }
+
+    .anim-in-progress {
+      animation: wc-in-progress 1.04s ease-in-out infinite;
+      transform-origin: center bottom;
+    }
+    @keyframes wc-in-progress {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-4px); }
+    }
+
+    .anim-sprint {
+      animation: wc-sprint 0.72s ease-in-out infinite;
+      transform-origin: center bottom;
+    }
+    @keyframes wc-sprint {
+      0%, 100% { transform: translate(0, 0) rotate(0deg); }
+      50% { transform: translate(3px, -3.5px) rotate(1.2deg); }
+    }
+
+    .anim-achieved {
+      animation: wc-achieved 1.16s cubic-bezier(0.34, 1.4, 0.64, 1) infinite;
+      transform-origin: center bottom;
+    }
+    @keyframes wc-achieved {
+      0%, 100% { transform: translateY(0) scale(1); }
+      50% { transform: translateY(-7px) scale(1.02); }
+    }
+
+    .anim-adjust {
+      animation: wc-adjust 4.5s ease-in-out infinite;
+      transform-origin: center bottom;
+    }
+    @keyframes wc-adjust {
+      0%, 100% { transform: translateY(0) scaleY(1); }
+      50% { transform: translateY(1.5px) scaleY(0.985); }
+    }
+
+    .sparkle {
+      position: absolute;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--gold);
+      opacity: 0;
+      pointer-events: none;
+      animation: wc-sparkle 2.5s ease-out infinite;
+    }
+    .sparkle.s1 { top: 18px; left: 20px; animation-delay: 0s; }
+    .sparkle.s2 { top: 12px; right: 24px; animation-delay: 0.75s; background: var(--coral); }
+    .sparkle.s3 { top: 44px; right: 12px; animation-delay: 1.5s; width: 5px; height: 5px; }
+    @keyframes wc-sparkle {
+      0% { transform: translateY(8px) scale(0.4); opacity: 0; }
+      35% { opacity: 0.8; }
+      100% { transform: translateY(-12px) scale(1); opacity: 0; }
+    }
+
+    body.pause-css .anim-pending,
+    body.pause-css .anim-in-progress,
+    body.pause-css .anim-sprint,
+    body.pause-css .anim-achieved,
+    body.pause-css .anim-adjust,
+    body.pause-css .sparkle {
+      animation: none !important;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .anim-pending, .anim-in-progress, .anim-sprint, .anim-achieved, .anim-adjust, .sparkle {
+        animation: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Whale-chan 5 态合体动效实测（160×160 主横幅 + 368px 侧栏 80×80 摘要卡）</h1>
+        <p>@local/dsh-3b-health · 归藏杂志风双主题（浅纸 #f1efea / 午夜墨 #0e0d0c）· 2 帧动作透明 WebP + 柔和 CSS 微动效</p>
+      </div>
+      <div class="controls">
+        <button class="btn active" id="btnLight" onclick="setTheme('light')">浅色暖纸 #f1efea</button>
+        <button class="btn" id="btnDark" onclick="setTheme('dark')">深色午夜墨 #0e0d0c</button>
+        <button class="btn" id="btnToggleCss" onclick="toggleCss()">暂停外层 CSS 动效（仅看 2 帧 WebP）</button>
+      </div>
+    </header>
+
+    <div class="states-grid">
+      <!-- pending -->
+      <div class="state-row">
+        <div class="banner-card">
+          <div class="banner-visual">
+            <img class="img-160 anim-pending" src="./whalechan-pending.webp" alt="pending" />
+          </div>
+          <div class="banner-text">
+            <span class="state-code">pending · 待启程</span>
+            <h3 class="banner-title">新一周健康计划已就位</h3>
+            <p class="banner-quote">“只要一直处于‘准备开始’状态，启动率就是 100%——才怪，快动起来，运动完才有白米饭！”</p>
+            <p class="banner-sub">2 帧动作：期待睁眼 ↔ 微笑眨眼 · 外层 CSS：3.6s 轻缓呼吸微晃</p>
+          </div>
+        </div>
+        <div class="sidebar-card">
+          <img class="img-80" src="./whalechan-pending.webp" alt="pending 80" />
+          <div class="sidebar-info">
+            <div class="sidebar-top">
+              <span class="s-label">本周目标 · 80×80</span>
+              <span class="s-badge">待启程</span>
+            </div>
+            <div class="s-val">0 / 4 项已完成</div>
+            <div class="s-bar"><i style="width: 6%"></i></div>
+            <div class="s-hint">快动起来，运动完才有白米饭！</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- in-progress -->
+      <div class="state-row">
+        <div class="banner-card">
+          <div class="banner-visual">
+            <img class="img-160 anim-in-progress" src="./whalechan-in-progress.webp" alt="in-progress" />
+          </div>
+          <div class="banner-text">
+            <span class="state-code">in-progress · 推进中</span>
+            <h3 class="banner-title">按计划稳健打卡中</h3>
+            <p class="banner-quote">“哼，节奏稳得跟我的推理链一样。别松懈，算力燃料我先替你温着。”</p>
+            <p class="banner-sub">2 帧动作：左右迈腿慢跑 + 举水壶摆臂循环 · 外层 CSS：1.04s 同步轻弹跳</p>
+          </div>
+        </div>
+        <div class="sidebar-card">
+          <img class="img-80" src="./whalechan-in-progress.webp" alt="in-progress 80" />
+          <div class="sidebar-info">
+            <div class="sidebar-top">
+              <span class="s-label">本周目标 · 80×80</span>
+              <span class="s-badge">推进中</span>
+            </div>
+            <div class="s-val">2 / 4 项已完成</div>
+            <div class="s-bar"><i style="width: 50%"></i></div>
+            <div class="s-hint">节奏稳得跟我的推理链一样</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- sprint -->
+      <div class="state-row">
+        <div class="banner-card">
+          <div class="banner-visual">
+            <img class="img-160 anim-sprint" src="./whalechan-sprint.webp" alt="sprint" />
+          </div>
+          <div class="banner-text">
+            <span class="state-code">sprint · 冲刺</span>
+            <h3 class="banner-title">距离本周达标只差临门一脚</h3>
+            <p class="banner-quote">“终点线就在眼前了！最后这一截要是撑下来，今晚白米饭允许你多添半碗！”</p>
+            <p class="banner-sub">2 帧动作：换腿全力跨步冲刺 + 挥旗 Wink 循环 · 外层 CSS：0.72s 前倾冲刺</p>
+          </div>
+        </div>
+        <div class="sidebar-card">
+          <img class="img-80" src="./whalechan-sprint.webp" alt="sprint 80" />
+          <div class="sidebar-info">
+            <div class="sidebar-top">
+              <span class="s-label">本周目标 · 80×80</span>
+              <span class="s-badge">冲刺中</span>
+            </div>
+            <div class="s-val">3 / 4 项已完成</div>
+            <div class="s-bar"><i style="width: 78%; background: var(--coral);"></i></div>
+            <div class="s-hint">终点线就在眼前，多添半碗饭！</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- achieved -->
+      <div class="state-row">
+        <div class="banner-card">
+          <div class="banner-visual">
+            <span class="sparkle s1"></span>
+            <span class="sparkle s2"></span>
+            <span class="sparkle s3"></span>
+            <img class="img-160 anim-achieved" src="./whalechan-achieved.webp" alt="achieved" />
+          </div>
+          <div class="banner-text">
+            <span class="state-code">achieved · 已达成</span>
+            <h3 class="banner-title">本周目标已全部通关</h3>
+            <p class="banner-quote">“通关！才、才不是专门为你高兴呢，只是达标了正好可以名正言顺开干白米饭！”</p>
+            <p class="banner-sub">2 帧动作：高举白米饭欢呼起跳 + 热气升腾 · 外层 CSS：1.16s 弹性轻跃 + 暖金微粒</p>
+          </div>
+        </div>
+        <div class="sidebar-card">
+          <img class="img-80" src="./whalechan-achieved.webp" alt="achieved 80" />
+          <div class="sidebar-info">
+            <div class="sidebar-top">
+              <span class="s-label">本周目标 · 80×80</span>
+              <span class="s-badge">已达成</span>
+            </div>
+            <div class="s-val">4 / 4 全部通关</div>
+            <div class="s-bar"><i style="width: 100%; background: var(--gold);"></i></div>
+            <div class="s-hint">名正言顺开干白米饭！</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- adjust -->
+      <div class="state-row">
+        <div class="banner-card">
+          <div class="banner-visual">
+            <img class="img-160 anim-adjust" src="./whalechan-adjust.webp" alt="adjust" />
+          </div>
+          <div class="banner-text">
+            <span class="state-code">adjust · 需调整</span>
+            <h3 class="banner-title">切换低功耗节奏，温和再出发</h3>
+            <p class="banner-quote">“算力告急……先切低功耗待机吧。把目标调轻一点不算摆烂，是为了明天还能一起干饭。”</p>
+            <p class="banner-sub">2 帧动作：困倦站立 ↔ 微弯腰抱紧枕头闭眼 + 低电量红格慢闪 · 外层 CSS：4.5s 舒缓深呼吸</p>
+          </div>
+        </div>
+        <div class="sidebar-card">
+          <img class="img-80" src="./whalechan-adjust.webp" alt="adjust 80" />
+          <div class="sidebar-info">
+            <div class="sidebar-top">
+              <span class="s-label">本周目标 · 80×80</span>
+              <span class="s-badge">需调整</span>
+            </div>
+            <div class="s-val">1 / 4 · 建议调轻</div>
+            <div class="s-bar"><i style="width: 25%; background: var(--muted);"></i></div>
+            <div class="s-hint">先切低功耗待机，明天再干饭</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function setTheme(theme) {
+      document.documentElement.setAttribute('data-theme', theme);
+      document.getElementById('btnLight').classList.toggle('active', theme === 'light');
+      document.getElementById('btnDark').classList.toggle('active', theme === 'dark');
+    }
+    function toggleCss() {
+      const paused = document.body.classList.toggle('pause-css');
+      document.getElementById('btnToggleCss').textContent = paused
+        ? '恢复外层 CSS 动效（合体模式）'
+        : '暂停外层 CSS 动效（仅看 2 帧 WebP）';
+      document.getElementById('btnToggleCss').classList.toggle('active', paused);
+    }
+  </script>
+</body>
+</html>
