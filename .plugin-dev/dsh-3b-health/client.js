@@ -4524,7 +4524,7 @@ window.__ModuleLoader__.load({
               h(
                 'div',
                 { className: 'dsh-3b-title-row' },
-                h('h2', null, '健康导出双源自动同步'),
+                h('h2', null, '健康导出自动同步'),
                 h('span', { className: 'dsh-3b-badge accent' }, 'DataCenter 每 5 分钟'),
               ),
             ),
@@ -4607,7 +4607,7 @@ window.__ModuleLoader__.load({
           h(
             'p',
             { className: 'dsh-3b-metric-note' },
-            '手机通过 HealthDataExport Webhook 直传本地收件箱（inbox/）并兼容原 iCloud 目录；导入与摘要由 DataCenter 的 local.datacenter.health 任务每 5 分钟双源执行。本插件只读取状态，不写入其状态文件。',
+            '手机通过 HealthDataExport Webhook 直传本地收件箱（inbox/）；导入与摘要由 DataCenter 的 local.datacenter.health 任务每 5 分钟执行。本插件只读取状态，不写入其状态文件。',
           ),
         ),
         h(
@@ -4620,7 +4620,7 @@ window.__ModuleLoader__.load({
               'div',
               { className: 'dsh-3b-section-head' },
               h('h2', null, '健康 JSON 增量库 (health-exports.sqlite3)'),
-              h('span', { className: 'dsh-3b-badge' }, '双源自动导入'),
+              h('span', { className: 'dsh-3b-badge' }, '自动导入'),
             ),
             h(
               'div',
