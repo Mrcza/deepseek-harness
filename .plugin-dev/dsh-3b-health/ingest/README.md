@@ -56,10 +56,35 @@ ls -lh "$HOME/Library/Application Support/ThreeBody/HealthIngest/inbox"
 - **URL**：`https://k9x2.shutiaojun.cn/ingest/<随机串>`
 - **Bearer token**：填入 `config.json` 中的 64 位 `token`（无需手动加 `Bearer ` 前缀）
 
-## 双源接入状态与一键回滚
+## 单源接入状态
 
-- **当前状态（2026-11-21 已切换）**：`HealthIngest` 已切换至 `inbox/`（`mode: "active-inbox"`），DataCenter（`scripts/sync_health_exports.py`）已支持同时扫描本地 `inbox/` 与原 iCloud `Health Data Export/`，并保留全部历史 `seen` 记录。观察 2～3 天稳定后，可在 iPhone 上关闭旧的 iCloud 自动化（历史文件无需删除）。
-- **一键回滚**：停掉本机 `launchd` 服务即可切回纯 iCloud 链路（原有 iCloud 自动化与历史记录全程未动）：
-  ```bash
-  launchctl bootout "gui/$(id -u)/local.health-ingest"
-  ```
+- **当前状态（2026-12-01 已停用 iCloud 源）**：`HealthIngest` 运行在 `inbox/`（`mode: "active-inbox"`）。`local.datacenter.health` 的 plist 通过 `THREEBODY_HEALTH_INPUT` 把扫描目录指向 `inbox/`，与原默认值 `HEALTH_LOCAL_INPUT` 去重后只剩一个源，iCloud 目录不再参与扫描。历史 `seen` 记录全部保留，iCloud 里的历史导出文件无需删除。
+
+### launchd 配置要求
+
+`~/Library/LaunchAgents/local.datacenter.health.plist` 需要满足两点，否则任务会在启动阶段就失败：
+
+```xml
+<key>ProcessType</key>
+<string>Standard</string>
+
+<key>EnvironmentVariables</key>
+<dict>
+    <key>THREEBODY_HEALTH_INPUT</key>
+    <string>/Users/brucechen/Library/Application Support/ThreeBody/HealthIngest/inbox</string>
+</dict>
+```
+
+- `ProcessType` 必须是 `Standard`。`Background` 会把进程压到最低 I/O 优先级，`datacenter_storage.volume_identity()` 里 `diskutil info` 的 4 秒超时会稳定触发，任务每次启动都抛 `StorageUnavailable: storage_identity_unavailable`。
+- `THREEBODY_HEALTH_INPUT` 指向 `inbox/` 才会停用 iCloud 扫描。
+
+改完 plist 后重载：
+
+```bash
+launchctl bootout "gui/$(id -u)/local.datacenter.health"
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/local.datacenter.health.plist"
+```
+
+### 回滚到 iCloud 链路
+
+移除 `THREEBODY_HEALTH_INPUT` 并把 `ProcessType` 改回 `Background`，重载服务即可恢复双源扫描。`ProcessType=Background` 会导致上述 `diskutil` 超时，回滚前需同时放宽 `datacenter_storage.volume_identity()` 的超时或改用其它方式读取卷标识。

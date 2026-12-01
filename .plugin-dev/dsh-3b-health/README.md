@@ -6,7 +6,7 @@ DeepSeek Harness (`dsh`) 原生健康管理与 AI 分析插件，读取 DataCent
 - **左侧栏入口**：注册 `sidebar.panellist` (`id: '3b-health'`)，显示“3B健康”。
 - **健康仪表盘**：7 日运动与睡眠卡片、可交互饮食记录与精力自评打卡、44 项指标 × 30/90/365 天六图趋势（后端持久化偏好）、健康阶段总结、近 7 日训练明细。
 - **健康关注侧栏**（仪表盘右侧）：**五维健康雷达**（顶部，5 条轴 × 5 档）、生理基准（出生年份/性别/身高，保存于偏好并写入留痕）、六项二次派生指标（校准 BMI、脂肪量、FFMI、FMI、去脂基础代谢、步行心率负荷差）、五维 PAS 关注度 Top 6（五种选卡规则可选）、身体类型九宫格与近 15 天渐变轨迹（缺失日线性估算）、向健康改进的目标清单。全部数值由实时快照按固定公式计算，不写死。
-- **手机同步**：只读展示 DataCenter 的 iCloud 健康导出同步状态与 SQLite 主库/增量库统计；导入与摘要由 `local.datacenter.health` 每 5 分钟执行。
+- **手机同步**：只读展示 DataCenter 的健康导出同步状态与 SQLite 主库/增量库统计；导入与摘要由 `local.datacenter.health` 每 5 分钟执行。
 - **AI 健康分析**：一键生成只读脱敏分析数据包并直接跳回 DSH 会话窗口填入提示词发起分析，支持直接读取 `outputs/report.md`。
 - **写入留痕**：所有写入操作均标记 `通过 dsh 3B健康插件写入`，记录于活动 `life.sqlite3` (`dsh_plugin_traces` / `health_daily_checkins`) 与插件 `runtime/` 目录的 `dsh-plugin-traces.jsonl`。
 
@@ -24,8 +24,7 @@ DeepSeek Harness (`dsh`) 原生健康管理与 AI 分析插件，读取 DataCent
 
 ```text
 本地 Webhook 收件箱 (~/Library/Application Support/ThreeBody/HealthIngest/inbox/*.json)
-  + iCloud Health Data Export/*.json（兼容兜底）
-  → local.datacenter.health（每 5 分钟双源扫描）→ <store>/health-exports.sqlite3
+  → local.datacenter.health（每 5 分钟扫描）→ <store>/health-exports.sqlite3
   → health_summary.generate() → <store>/health-summary.json
   → 本插件只读 → 六图 / 七日卡 / 阶段总结 / AI 分析包
 ```
@@ -178,7 +177,7 @@ rm -rf .plugin-dev/dsh-3b-health/tests/
 
 ## 性能
 
-仪表盘请求只读 `health-export-sync.json`（约 4KB）、`health-summary.json` 与插件自有小表，不再扫描 2.69GB 的 `life.sqlite3.health_events`。导入统计来自 `files`/`workouts` 与 `imports` 小表（ZIP 事件总数取 `imports.added` 累计）；导出库统计按导入修订持久化缓存，新导入前不再打开 129MB 的导出库。打开面板的首屏数据通常在 300ms 内返回，重复打开直接使用 120 秒内存缓存并后台校验；窗口切回前台（距上次拉取满 60 秒）或保持前台显示每 5 分钟自动静默刷新快照，新鲜度校验同时检查本地 `inbox/` 与 iCloud 两个目录。
+仪表盘请求只读 `health-export-sync.json`（约 4KB）、`health-summary.json` 与插件自有小表，不再扫描 2.69GB 的 `life.sqlite3.health_events`。导入统计来自 `files`/`workouts` 与 `imports` 小表（ZIP 事件总数取 `imports.added` 累计）；导出库统计按导入修订持久化缓存，新导入前不再打开 129MB 的导出库。打开面板的首屏数据通常在 300ms 内返回，重复打开直接使用 120 秒内存缓存并后台校验；窗口切回前台（距上次拉取满 60 秒）或保持前台显示每 5 分钟自动静默刷新快照，新鲜度校验检查 `inbox/` 目录。
 
 ## 界面与主题
 
@@ -191,5 +190,5 @@ rm -rf .plugin-dev/dsh-3b-health/tests/
 
 `ingest/` 目录提供独立的零依赖 Node.js 健康数据 Webhook 接收服务（配合 Cloudflare Tunnel + WAF Bearer Token 规则使用），承接 iPhone **HealthDataExport** 跨网直传。
 
-- **落盘与接入**：服务将推送 JSON 原子写入本地收件箱 `~/Library/Application Support/ThreeBody/HealthIngest/inbox/`（绝不反写 iCloud 目录），由 `local.datacenter.health` 与原 iCloud 目录双源扫描导入，保持零破坏切换与一键回滚能力。
+- **落盘与接入**：服务将推送 JSON 原子写入本地收件箱 `~/Library/Application Support/ThreeBody/HealthIngest/inbox/`，由 `local.datacenter.health` 扫描导入。
 - **详细文档与运维说明**：见 [`ingest/README.md`](./ingest/README.md)。
